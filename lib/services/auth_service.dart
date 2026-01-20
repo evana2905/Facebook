@@ -1,34 +1,195 @@
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:flutter/foundation.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 class AuthService {
-  final SupabaseClient _client = Supabase.instance.client;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  User? get currentUser => _client.auth.currentUser;
+  // Stream to listen to authentication changes
+  Stream<User?> get authStateChanges => _auth.authStateChanges();
 
-  Stream<AuthState> get authStateChanges => _client.auth.onAuthStateChange;
+  // Current logged-in user
+  User? get currentUser => _auth.currentUser;
 
-  Future<AuthResponse> signUp(String email, String password, String fullName) async {
-    final response = await _client.auth.signUp(
-      email: email,
-      password: password,
-      data: {'full_name': fullName}, // Meta data for Trigger logic if any
-    );
-    // Note: We might need to manually insert into `profiles` if a trigger isn't set up.
-    // Assuming the existing app setup relies on a trigger or manual insert? 
-    // Previous code didn't show manual insert for profile on Signup in `login.dart`.
-    // It likely relies on Supabase Auto-Confirm or just basic Auth. 
-    // We will verify this.
-    return response;
+  // EMAIL / PASSWORD METHODS
+  Future<User?> signInWithEmailAndPassword({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      final UserCredential result = await _auth.signInWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+      return result.user;
+    } on FirebaseAuthException catch (e) {
+      throw _handleAuthError(e);
+    }
   }
 
-  Future<AuthResponse> signIn(String email, String password) async {
-    return await _client.auth.signInWithPassword(
-      email: email,
-      password: password,
-    );
+  Future<User?> registerWithEmailAndPassword({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      final UserCredential result = await _auth.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+      return result.user;
+    } on FirebaseAuthException catch (e) {
+      throw _handleAuthError(e);
+    }
   }
 
   Future<void> signOut() async {
-    await _client.auth.signOut();
+    await _auth.signOut();
+  }
+
+  Future<void> sendEmailVerification() async {
+    final user = currentUser;
+    if (user != null && !user.emailVerified) {
+      await user.sendEmailVerification();
+    } else {
+      throw FirebaseAuthException(
+        code: 'email-already-verified',
+        message: 'Email is already verified or user is not signed in.',
+      );
+    }
+  }
+
+  Future<void> sendPasswordResetEmail({required String email}) async {
+    await _auth.sendPasswordResetEmail(email: email);
+  }
+
+  Future<void> updateDisplayName(String displayName) async {
+    final user = currentUser;
+    if (user != null) {
+      await user.updateDisplayName(displayName);
+      await user.reload();
+    }
+  }
+
+  Future<void> updatePhotoURL(String photoURL) async {
+    final user = currentUser;
+    if (user != null) {
+      await user.updatePhotoURL(photoURL);
+      await user.reload();
+    }
+  }
+
+  Future<void> updateEmail(String email) async {
+    final user = currentUser;
+    if (user != null) {
+      await user.verifyBeforeUpdateEmail(email);
+    }
+  }
+
+  Future<void> updatePassword(String password) async {
+    final user = currentUser;
+    if (user != null) {
+      await user.updatePassword(password);
+    }
+  }
+
+  Future<void> deleteUser() async {
+    final user = currentUser;
+    if (user != null) {
+      await user.delete();
+    }
+  }
+
+  Future<void> reauthenticate({
+    required String email,
+    required String password,
+  }) async {
+    final user = currentUser;
+    if (user != null) {
+      final credential = EmailAuthProvider.credential(
+        email: email,
+        password: password,
+      );
+      await user.reauthenticateWithCredential(credential);
+    }
+  }
+
+  // GOOGLE SIGN-IN (WEB / MOBILE)
+  Future<User?> signInWithGoogle() async {
+    try {
+      if (kIsWeb) {
+        final GoogleAuthProvider provider = GoogleAuthProvider();
+        provider.addScope('email');
+        provider.setCustomParameters({'prompt': 'select_account'});
+        final UserCredential userCredential =
+            await _auth.signInWithPopup(provider);
+        return userCredential.user;
+      }
+
+      final GoogleSignInAccount? googleUser = await GoogleSignIn().signIn();
+      if (googleUser == null) {
+        return null; // User canceled
+      }
+
+      final GoogleSignInAuthentication googleAuth =
+          await googleUser.authentication;
+
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+
+      final UserCredential userCredential =
+          await _auth.signInWithCredential(credential);
+      return userCredential.user;
+    } on FirebaseAuthException catch (e) {
+      throw _handleAuthError(e);
+    } catch (e) {
+      throw FirebaseAuthException(
+        code: 'google-sign-in-failed',
+        message: e.toString(),
+      );
+    }
+  }
+
+  // PRIVATE ERROR HANDLER
+  FirebaseAuthException _handleAuthError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'user-not-found':
+        return FirebaseAuthException(
+          code: e.code,
+          message: 'No user found for that email.',
+        );
+      case 'wrong-password':
+        return FirebaseAuthException(
+          code: e.code,
+          message: 'Incorrect password provided.',
+        );
+      case 'email-already-in-use':
+        return FirebaseAuthException(
+          code: e.code,
+          message: 'The account already exists for that email.',
+        );
+      case 'weak-password':
+        return FirebaseAuthException(
+          code: e.code,
+          message: 'The password provided is too weak.',
+        );
+      default:
+        return e;
+    }
+  }
+
+  // ==== Compatibility wrappers to match existing app calls ====
+  Future<User?> signIn(String email, String password) {
+    return signInWithEmailAndPassword(email: email, password: password);
+  }
+
+  Future<User?> signUp(String email, String password, String fullName) async {
+    final user =
+        await registerWithEmailAndPassword(email: email, password: password);
+    if (user != null && fullName.isNotEmpty) {
+      await updateDisplayName(fullName);
+    }
+    return user;
   }
 }

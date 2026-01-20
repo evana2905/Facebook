@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../services/auth_service.dart';
 import 'profile_screen.dart'; // Redirect to Profile
 import 'home_screen.dart'; // Still needed? Maybe not
 import 'dart:async';
@@ -10,27 +11,25 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-
 class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _usernameController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _isLoading = false;
   bool _obscurePassword = true;
-  late final StreamSubscription<AuthState> _authSubscription;
+  late final StreamSubscription<User?> _authSubscription;
+  final AuthService _auth = AuthService();
 
   @override
   void initState() {
     super.initState();
-    // Listen for auth state changes (e.g. if email is confirmed in another tab or session is recovered)
-    _authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
-      final session = data.session;
-      if (session != null && mounted) {
+    // Listen for Firebase auth state changes
+    _authSubscription = _auth.authStateChanges.listen((user) {
+      if (user != null && mounted) {
         Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-                // Redirect to Profile Page as requested
-                builder: (context) => const ProfileScreen()));
+          context,
+          MaterialPageRoute(builder: (context) => const FacebookHomeScreen()),
+        );
       }
     });
   }
@@ -62,16 +61,22 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final email = _usernameController.text.trim();
       final password = _passwordController.text;
-
-      await Supabase.instance.client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
+      await _auth.signIn(email, password);
       // Navigation is handled by the auth state listener above
-    } on AuthException catch (e) {
-      _showMessage(e.message);
     } catch (e) {
-      _showMessage('Unexpected error: $e');
+      _showMessage('Login failed: $e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _onLoginWithGoogle() async {
+    setState(() => _isLoading = true);
+    try {
+      await _auth.signInWithGoogle();
+      // Navigation handled by auth listener
+    } catch (e) {
+      _showMessage('Google sign-in failed: $e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -83,7 +88,8 @@ class _LoginScreenState extends State<LoginScreen> {
     const fbBlue = Color(0xFF1877F2);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF0F2F5), // Light grey background like generic web login or white
+      backgroundColor: const Color(
+          0xFFF0F2F5), // Light grey background like generic web login or white
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -107,18 +113,22 @@ class _LoginScreenState extends State<LoginScreen> {
                           hintText: 'Mobile number or email',
                           fillColor: Colors.white,
                           filled: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 16),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8.0),
-                            borderSide: const BorderSide(color: Colors.grey, width: 0.5),
+                            borderSide: const BorderSide(
+                                color: Colors.grey, width: 0.5),
                           ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8.0),
-                            borderSide: BorderSide(color: Colors.grey.shade400, width: 0.5),
+                            borderSide: BorderSide(
+                                color: Colors.grey.shade400, width: 0.5),
                           ),
                         ),
                         keyboardType: TextInputType.emailAddress,
-                        validator: (v) => v?.trim().isEmpty == true ? 'Required' : null,
+                        validator: (v) =>
+                            v?.trim().isEmpty == true ? 'Required' : null,
                       ),
                       const SizedBox(height: 12.0),
                       TextFormField(
@@ -127,18 +137,23 @@ class _LoginScreenState extends State<LoginScreen> {
                           hintText: 'Password',
                           fillColor: Colors.white,
                           filled: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 16),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8.0),
-                            borderSide: const BorderSide(color: Colors.grey, width: 0.5),
+                            borderSide: const BorderSide(
+                                color: Colors.grey, width: 0.5),
                           ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8.0),
-                            borderSide: BorderSide(color: Colors.grey.shade400, width: 0.5),
+                            borderSide: BorderSide(
+                                color: Colors.grey.shade400, width: 0.5),
                           ),
                           suffixIcon: IconButton(
                             icon: Icon(
-                              _obscurePassword ? Icons.visibility_off : Icons.visibility,
+                              _obscurePassword
+                                  ? Icons.visibility_off
+                                  : Icons.visibility,
                               color: Colors.grey,
                             ),
                             onPressed: () {
@@ -149,7 +164,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                         obscureText: _obscurePassword,
-                        validator: (v) => v?.isEmpty == true ? 'Required' : null,
+                        validator: (v) =>
+                            v?.isEmpty == true ? 'Required' : null,
                       ),
                     ],
                   ),
@@ -165,32 +181,34 @@ class _LoginScreenState extends State<LoginScreen> {
                       backgroundColor: fbBlue,
                       elevation: 0,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(24.0), // Rounded pill shape
+                        borderRadius:
+                            BorderRadius.circular(24.0), // Rounded pill shape
                       ),
                     ),
-                    child: _isLoading 
-                      ? const CircularProgressIndicator(color: Colors.white)
-                      : const Text(
-                          'Log In',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                    child: _isLoading
+                        ? const CircularProgressIndicator(color: Colors.white)
+                        : const Text(
+                            'Log In',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
                           ),
-                        ),
                   ),
                 ),
-                
+
                 const SizedBox(height: 16.0),
                 TextButton(
                   onPressed: () {
                     _showMessage('Forgot password not implemented');
                   },
-                  child: const Text('Forgot Password?', style: TextStyle(color: Colors.black54)),
+                  child: const Text('Forgot Password?',
+                      style: TextStyle(color: Colors.black54)),
                 ),
 
                 const SizedBox(height: 24.0),
-                
+
                 // Divider
                 Row(
                   children: [
@@ -204,20 +222,47 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 24.0),
 
+                // Continue with Google
+                SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: _isLoading ? null : _onLoginWithGoogle,
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: Colors.grey.shade400),
+                      backgroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(6.0)),
+                    ),
+                    icon: const Icon(Icons.g_mobiledata,
+                        color: Colors.black87, size: 28),
+                    label: const Text(
+                      'Continue with Google',
+                      style: TextStyle(
+                          color: Colors.black87, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16.0),
+
                 // Create Account Button
                 SizedBox(
                   height: 48,
                   child: OutlinedButton(
                     onPressed: _onSignUp,
                     style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: fbBlue), // Green is confusing, sticking to FB blue outline or solid green
+                      side: const BorderSide(
+                          color:
+                              fbBlue), // Green is confusing, sticking to FB blue outline or solid green
                       // Actually FB uses a distinct Green button "Create new account" often
-                      backgroundColor: const Color(0xFF42B72A), // The classic FB green button
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)),
+                      backgroundColor: const Color(
+                          0xFF42B72A), // The classic FB green button
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(6.0)),
                     ),
                     child: const Text(
                       'Create new account',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.bold),
                     ),
                   ),
                 ),
@@ -243,10 +288,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _confirmController = TextEditingController();
-  String? _gender = 'male'; 
+  String? _gender = 'male';
   bool _isLoading = false;
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
+  final AuthService _auth = AuthService();
 
   @override
   void dispose() {
@@ -272,35 +318,16 @@ class _SignUpScreenState extends State<SignUpScreen> {
       final password = _passwordController.text;
       final name = _nameController.text.trim();
 
-      // 1. Sign Up
-      final AuthResponse response = await Supabase.instance.client.auth.signUp(
-        email: email,
-        password: password,
-        data: {
-          'full_name': name,
-          'gender': _gender,
-        },
-      );
-
-      // 2. Check Session
-      if (response.session != null) {
-         if (mounted) {
-           // Successfully signed up and logged in
-            Navigator.pushAndRemoveUntil(
-              context,
-              MaterialPageRoute(builder: (context) => const ProfileScreen()),
-              (route) => false,
-            );
-         }
-      } else {
-        // Confirmation email sent
+      final user = await _auth.signUp(email, password, name);
+      if (user != null) {
         if (mounted) {
-          _showMessage('Please check your email to confirm your account.');
-          Navigator.pop(context);
+          Navigator.pushAndRemoveUntil(
+            context,
+            MaterialPageRoute(builder: (context) => const ProfileScreen()),
+            (route) => false,
+          );
         }
       }
-    } on AuthException catch (e) {
-      _showMessage(e.message);
     } catch (e) {
       _showMessage('An unexpected error occurred: $e');
     } finally {
@@ -314,7 +341,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Join Facebook', style: TextStyle(color: Colors.white)),
+        title:
+            const Text('Join Facebook', style: TextStyle(color: Colors.white)),
         backgroundColor: fbBlue,
         iconTheme: const IconThemeData(color: Colors.white),
       ),
@@ -330,18 +358,17 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 12.0),
-              
               TextFormField(
                 controller: _nameController,
                 decoration: const InputDecoration(
                   labelText: 'Full name',
                   border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 ),
                 validator: (v) => v?.trim().isEmpty == true ? 'Required' : null,
               ),
               const SizedBox(height: 20.0),
-
               const Text(
                 "Enter your email",
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
@@ -352,7 +379,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 decoration: const InputDecoration(
                   labelText: 'Email address',
                   border: OutlineInputBorder(),
-                   contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 ),
                 keyboardType: TextInputType.emailAddress,
                 validator: (v) {
@@ -362,7 +390,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 },
               ),
               const SizedBox(height: 20.0),
-
               const Text(
                 "Choose a password",
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
@@ -373,13 +400,17 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 decoration: InputDecoration(
                   labelText: 'Password',
                   border: const OutlineInputBorder(),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   suffixIcon: IconButton(
                     icon: Icon(
-                      _obscurePassword ? Icons.visibility_off : Icons.visibility,
+                      _obscurePassword
+                          ? Icons.visibility_off
+                          : Icons.visibility,
                       color: Colors.grey,
                     ),
-                    onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                    onPressed: () =>
+                        setState(() => _obscurePassword = !_obscurePassword),
                   ),
                 ),
                 obscureText: _obscurePassword,
@@ -391,25 +422,27 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 decoration: InputDecoration(
                   labelText: 'Confirm Password',
                   border: const OutlineInputBorder(),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   suffixIcon: IconButton(
                     icon: Icon(
                       _obscureConfirm ? Icons.visibility_off : Icons.visibility,
                       color: Colors.grey,
                     ),
-                    onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
+                    onPressed: () =>
+                        setState(() => _obscureConfirm = !_obscureConfirm),
                   ),
                 ),
                 obscureText: _obscureConfirm,
-                validator: (v) => v != _passwordController.text ? 'Mismatch' : null,
+                validator: (v) =>
+                    v != _passwordController.text ? 'Mismatch' : null,
               ),
               const SizedBox(height: 20.0),
-
               const Text(
                 "Gender",
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
-               Row(
+              Row(
                 children: [
                   Expanded(
                     child: RadioListTile<String>(
@@ -431,16 +464,16 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   ),
                 ],
               ),
-              
               const SizedBox(height: 24.0),
               SizedBox(
                 height: 48,
                 child: ElevatedButton(
                   onPressed: _isLoading ? null : _onCreateAccount,
                   style: ElevatedButton.styleFrom(backgroundColor: fbBlue),
-                  child: _isLoading 
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text('Sign Up', style: TextStyle(color: Colors.white, fontSize: 16)),
+                  child: _isLoading
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : const Text('Sign Up',
+                          style: TextStyle(color: Colors.white, fontSize: 16)),
                 ),
               ),
             ],
